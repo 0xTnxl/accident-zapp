@@ -133,7 +133,7 @@ export interface Zend {
   launch: Launch;
   identity: { get(): Promise<Identity> };
   /** Send to a Zend user. Amount in USD for now. */
-  pay(p: { to: `@${string}`; amount: number; note?: string; reference?: string }): Promise<{ paymentId: string; status: string }>;
+  pay(p: { to: `@${string}`; amount: number; note?: string; reference?: string; interactionId?: string }): Promise<{ paymentId: string; status: string }>;
   /**
    * Make an ask link others can pay. Omit amount and price to let payers choose. With
    * `price: { ngn }` the link asks for that many Naira whenever it is paid.
@@ -169,6 +169,8 @@ export interface Zend {
       subtitle?: string;
       emoji?: string;
       media?: string;
+      /** Result cards: ask Zend to check the interaction's draws and show "Result checked ✓". */
+      check?: boolean;
       buttons?: (
         | { label: string; action: "open_sheet"; path: string }
         | { label: string; action: "start_interaction"; type: string }
@@ -178,6 +180,27 @@ export interface Zend {
   }): Promise<unknown>;
   /** Tamper-evident record of a hash (e.g. a commitment). Returns a receipt signed by Zend. */
   attest(p: { label: string; dataHash: string; interactionId?: string }): Promise<AttestReceipt>;
+  /**
+   * A draw nobody can rig, not you and not Zend. Zend draws it on Sui and records it once per
+   * interaction and label, so asking again (say, from the other player's page) returns the same
+   * result. Everyone in the interaction's live room also gets it as a message from `"zend"` with
+   * `data: { type: "random", result }`. Costs nothing to the user; counts against your app's
+   * network budget (about 0.003 SUI a draw).
+   *
+   * - `int`: one number in `0..n-1` (`n >= 2`). A coin flip is `n: 2`.
+   * - `shuffle`: an order of `0..n-1` (`2 <= n <= 64`).
+   * - `pick`: `k` different numbers from `0..n-1` (`1 <= k <= 64`, `k <= n <= 1000`).
+   */
+  /** Spend allowance: small payments without Zend's confirm sheet (see zend-appkit README). */
+  allowance: {
+    request(p?: { perPayment?: { ngn: number }; perDay?: { ngn: number } }): Promise<Allowance | null>;
+    get(): Promise<Allowance | null>;
+  };
+  random(p: { interactionId: string; label: string } & (
+    | { kind: "int"; n: number }
+    | { kind: "shuffle"; n: number }
+    | { kind: "pick"; n: number; k: number }
+  )): Promise<RandomResult>;
   prize: {
     /**
      * Host puts up a prize: `amount` in USD (at least 1) or `price: { ngn }`. Zend shows the
@@ -217,6 +240,16 @@ export interface LiveRoom {
   on(event: "closed", fn: (reason: string) => void): () => void;
   on(event: "status", fn: (status: "connected" | "reconnecting" | "disconnected") => void): () => void;
   leave(): Promise<void>;
+}
+/** A recorded draw. Check it on Sui with `transactionId`, or in Zend's record chain with `attestation`. */
+export interface RandomResult {
+  interactionId: string; label: string; kind: "int" | "shuffle" | "pick"; n: number; k: number;
+  value: number[]; transactionId: string; attestation: AttestReceipt | null;
+  verify: { package: string; registry: string };
+}
+export interface Allowance {
+  per_payment_ngn: number | null; per_day_ngn: number | null; per_payment_usd: number; per_day_usd: number;
+  spent_today_ngn: number | null; spent_today_usd: number; expires_at: string;
 }
 export interface AttestReceipt {
   id: number; app: string; app_user_id: string; interaction_id: string; label: string;
@@ -278,6 +311,11 @@ export function init(opts: InitOptions = {}): Zend {
       idempotency_key: p.idempotencyKey, slots: p.slots,
     }),
     attest: (p) => t.call("attest", p),
+    random: (p) => t.call("random", p),
+    allowance: {
+      request: (p = {}) => t.call("allowance.request", p),
+      get: () => t.call("allowance.get", {}),
+    },
     prize: {
       create: (p) => t.call("prize.create", p),
       join: (id) => t.call("prize.join", { id }),
