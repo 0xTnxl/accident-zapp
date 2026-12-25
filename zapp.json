@@ -7,6 +7,8 @@
   ],
   "entry": "/",
   "visibility": "public",
+  "standalone": true,
+  "brandColor": "#f7f2e6",
   "custody": "contract",
   "results": "checked",
   "category": "games",
